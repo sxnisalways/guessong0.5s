@@ -2,20 +2,35 @@ import { useMemo, useState } from 'react';
 import {
   Check,
   Copy,
+  Link2,
   RotateCcw,
   Sparkles,
+  Swords,
   Trophy,
   Users,
 } from 'lucide-react';
 import { sfx } from '../audio/sfx';
 import { DIFFICULTY_META, MAX_POINTS_PER_ROUND } from '../constants/gameConfig';
-import type { Difficulty, HighScoreSaveResult, RoundResult } from '../types/game';
+import type {
+  Difficulty,
+  HighScoreSaveResult,
+  RoundCount,
+  RoundResult,
+  SourceMode,
+} from '../types/game';
+import { encodeChallengeUrl } from '../utils/challengeUrl';
 import { formatSeconds, formatShareText, getRankForScore } from '../utils/scoring';
 import { RetroStripeBar } from './RetroStripeBar';
 
 interface SummaryScreenProps {
   artistLabel: string;
+  selectedArtists: readonly string[];
+  sourceMode: SourceMode;
+  isMixMode: boolean;
   difficulty: Difficulty;
+  roundCountSetting: RoundCount;
+  seed: number;
+  targetScore: number | null;
   results: readonly RoundResult[];
   highScoreResult: HighScoreSaveResult | null;
   onReplay: () => void;
@@ -50,7 +65,13 @@ async function copyTextWithFallback(text: string): Promise<boolean> {
 
 export function SummaryScreen({
   artistLabel,
+  selectedArtists,
+  sourceMode,
+  isMixMode,
   difficulty,
+  roundCountSetting,
+  seed,
+  targetScore,
   results,
   highScoreResult,
   onReplay,
@@ -58,6 +79,8 @@ export function SummaryScreen({
 }: SummaryScreenProps) {
   const [copied, setCopied] = useState<boolean>(false);
   const [copyFailed, setCopyFailed] = useState<boolean>(false);
+  const [challengeCopied, setChallengeCopied] = useState<boolean>(false);
+  const [challengeCopyFailed, setChallengeCopyFailed] = useState<boolean>(false);
 
   const totalScore = useMemo(
     () => results.reduce((sum, r) => sum + r.score, 0),
@@ -74,6 +97,17 @@ export function SummaryScreen({
     () => getRankForScore(totalScore, roundCount),
     [totalScore, roundCount],
   );
+
+  const challengeUrl = useMemo(() => {
+    if (sourceMode !== 'online' || typeof window === 'undefined') return '';
+    return encodeChallengeUrl(`${window.location.origin}${window.location.pathname}`, {
+      artists: [...selectedArtists],
+      difficulty,
+      roundCount: roundCountSetting,
+      seed,
+      targetScore: totalScore,
+    });
+  }, [sourceMode, selectedArtists, difficulty, roundCountSetting, seed, totalScore]);
 
   const shareText = useMemo(
     () =>
@@ -100,10 +134,63 @@ export function SummaryScreen({
     }
   };
 
+  const handleCopyChallenge = async () => {
+    if (!challengeUrl) return;
+    sfx.playClick();
+    const ok = await copyTextWithFallback(challengeUrl);
+    if (ok) {
+      setChallengeCopied(true);
+      setChallengeCopyFailed(false);
+      setTimeout(() => setChallengeCopied(false), 2500);
+    } else {
+      setChallengeCopyFailed(true);
+    }
+  };
+
+  const headToHead = useMemo(() => {
+    if (targetScore === null) return null;
+    const diff = totalScore - targetScore;
+    if (diff > 0) {
+      return {
+        label: `ชนะเพื่อน +${diff} คะแนน!`,
+        sub: `คุณทำได้ ${totalScore} vs เพื่อน ${targetScore}`,
+        bg: 'bg-[#DCFCE7] text-[#14532D]',
+      };
+    }
+    if (diff === 0) {
+      return {
+        label: 'เสมอเพื่อนเป๊ะ!',
+        sub: `คะแนนเท่ากันที่ ${totalScore} คะแนน`,
+        bg: 'bg-[#FEF3C7] text-[#92400E]',
+      };
+    }
+    return {
+      label: `แพ้เพื่อน ${Math.abs(diff)} คะแนน ลองแก้ตัวไหม?`,
+      sub: `คุณทำได้ ${totalScore} vs เพื่อน ${targetScore}`,
+      bg: 'bg-[#FEE2E2] text-[#991B1B]',
+    };
+  }, [totalScore, targetScore]);
+
   const diffMeta = DIFFICULTY_META[difficulty];
 
   return (
     <main className="w-full max-w-3xl mx-auto px-4 pb-10 pt-1 flex flex-col gap-5">
+      {/* Head-to-head challenge result banner */}
+      {headToHead && (
+        <section
+          data-testid="head-to-head-banner"
+          className={`nb-card p-4 sm:p-5 flex items-center gap-3.5 ${headToHead.bg}`}
+        >
+          <Swords className="w-8 h-8 shrink-0" />
+          <div className="min-w-0">
+            <h2 className="font-display font-extrabold text-xl sm:text-2xl leading-tight">
+              {headToHead.label}
+            </h2>
+            <p className="text-xs sm:text-sm font-semibold opacity-90">{headToHead.sub}</p>
+          </div>
+        </section>
+      )}
+
       {/* Giant score hero */}
       <section className="nb-card p-5 sm:p-7 text-center flex flex-col items-center gap-4">
         <RetroStripeBar />
@@ -196,7 +283,10 @@ export function SummaryScreen({
                   <td className="py-2.5 px-2.5 text-center font-bold">{r.roundNumber}</td>
                   <td className="py-2.5 px-2.5 font-semibold break-words">
                     <div>{r.track.title}</div>
-                    <div className="text-xs font-normal text-[#52525B]">{r.track.album}</div>
+                    <div className="text-xs font-normal text-[#52525B]">
+                      {isMixMode ? `${r.track.artist} • ` : ''}
+                      {r.track.album}
+                    </div>
                   </td>
                   <td className="py-2.5 px-2.5 text-center font-semibold whitespace-nowrap">
                     {r.skipped ? (
@@ -221,6 +311,39 @@ export function SummaryScreen({
 
       {/* Action buttons */}
       <section className="flex flex-col gap-3">
+        {sourceMode === 'online' && challengeUrl && (
+          <>
+            <button
+              type="button"
+              onClick={() => void handleCopyChallenge()}
+              data-testid="copy-challenge-btn"
+              className="nb-btn bg-[#E53935] text-[#FFF8E7] min-h-[52px] w-full px-5 font-display font-extrabold text-lg flex items-center justify-center gap-2"
+            >
+              {challengeCopied ? (
+                <>
+                  <Check className="w-5 h-5" />
+                  <span>คัดลอกลิงก์ท้าดวลแล้ว! ส่งให้เพื่อนเลย</span>
+                </>
+              ) : (
+                <>
+                  <Link2 className="w-5 h-5" />
+                  <span>ส่งลิงก์ท้าดวลเพื่อน</span>
+                </>
+              )}
+            </button>
+
+            {challengeCopyFailed && (
+              <textarea
+                readOnly
+                value={challengeUrl}
+                aria-label="ลิงก์ท้าดวลเพื่อน"
+                className="nb-input w-full p-3 text-xs font-mono"
+                rows={2}
+              />
+            )}
+          </>
+        )}
+
         <button
           type="button"
           onClick={() => void handleCopy()}

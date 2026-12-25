@@ -2,7 +2,7 @@ export type SourceMode = 'online' | 'local';
 
 export type Difficulty = 'easy' | 'medium' | 'hard';
 
-export type RoundCount = 5 | 10 | 15;
+export type RoundCount = 5 | 10 | 15 | 20 | 'all';
 
 export type ScreenState = 'home' | 'playing' | 'reveal' | 'summary';
 
@@ -79,4 +79,20 @@ export interface AlbumCoverItem {
   title: string;
   album: string;
   artworkUrl: string;
+}
+
+export interface MixPack {
+  id: string;
+  label: string;
+  emoji: string;
+  artists: readonly string[];
+  color: string;
+}
+
+export interface ChallengeParams {
+  artists: string[];
+  difficulty: Difficulty;
+  roundCount: RoundCount;
+  seed: number;
+  targetScore: number | null;
 }

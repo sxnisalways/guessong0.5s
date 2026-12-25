@@ -6,39 +6,64 @@ import { HeaderBar } from './components/HeaderBar';
 import { HomeScreen } from './components/HomeScreen';
 import { RevealScreen } from './components/RevealScreen';
 import { SummaryScreen } from './components/SummaryScreen';
-import { DEFAULT_ARTIST } from './constants/gameConfig';
-import { fetchArtistTracks } from './services/itunesApi';
+import { DEFAULT_ARTIST, MAX_MIX_ARTISTS } from './constants/gameConfig';
+import { fetchMultipleArtistTracks } from './services/itunesApi';
 import {
   loadHighScores,
   makeHighScoreKey,
   saveHighScore,
 } from './storage/highScoreStore';
 import type {
+  ChallengeParams,
   Difficulty,
   GameRound,
   HighScoreEntry,
   HighScoreSaveResult,
+  MixPack,
   RoundCount,
   RoundResult,
   ScreenState,
   SourceMode,
   Track,
 } from './types/game';
+import { formatArtistsLabel, parseChallengeParams } from './utils/challengeUrl';
 import { buildGameRounds } from './utils/gameEngine';
+import { generateRandomSeed } from './utils/prng';
 import { normalizeLocalFiles } from './utils/trackNormalizer';
 
 export function App() {
+  const initialChallenge = useRef<ChallengeParams | null>(
+    typeof window !== 'undefined' ? parseChallengeParams(window.location.search) : null,
+  ).current;
+
   const [screen, setScreen] = useState<ScreenState>('home');
   const [sourceMode, setSourceMode] = useState<SourceMode>('online');
-  const [artistLabel, setArtistLabel] = useState<string>(DEFAULT_ARTIST);
-  const [searchInput, setSearchInput] = useState<string>(DEFAULT_ARTIST);
+  const [selectedArtists, setSelectedArtists] = useState<string[]>(
+    initialChallenge ? initialChallenge.artists : [DEFAULT_ARTIST],
+  );
+  const [searchInput, setSearchInput] = useState<string>('');
+  const [noticeMessage, setNoticeMessage] = useState<string | null>(null);
   const [onlineTracks, setOnlineTracks] = useState<Track[]>([]);
   const [localTracks, setLocalTracks] = useState<Track[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const [roundCount, setRoundCount] = useState<RoundCount>(5);
-  const [difficulty, setDifficulty] = useState<Difficulty>('easy');
+  const [roundCount, setRoundCount] = useState<RoundCount>(
+    initialChallenge ? initialChallenge.roundCount : 5,
+  );
+  const [difficulty, setDifficulty] = useState<Difficulty>(
+    initialChallenge ? initialChallenge.difficulty : 'easy',
+  );
+  const [incomingChallenge, setIncomingChallenge] = useState<ChallengeParams | null>(
+    initialChallenge,
+  );
+  const [currentSeed, setCurrentSeed] = useState<number>(
+    initialChallenge ? initialChallenge.seed : generateRandomSeed(),
+  );
+  const [activeTargetScore, setActiveTargetScore] = useState<number | null>(
+    initialChallenge ? initialChallenge.targetScore : null,
+  );
+
   const [rounds, setRounds] = useState<GameRound[]>([]);
   const [currentRoundIdx, setCurrentRoundIdx] = useState<number>(0);
   const [results, setResults] = useState<RoundResult[]>([]);
@@ -56,6 +81,13 @@ export function App() {
 
   const localObjectUrlsRef = useRef<string[]>([]);
   const fetchAbortRef = useRef<AbortController | null>(null);
+  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showNotice = useCallback((msg: string) => {
+    setNoticeMessage(msg);
+    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = setTimeout(() => setNoticeMessage(null), 3200);
+  }, []);
 
   const revokeLocalUrls = useCallback(() => {
     for (const url of localObjectUrlsRef.current) {
@@ -68,27 +100,34 @@ export function App() {
     localObjectUrlsRef.current = [];
   }, []);
 
-  const loadArtist = useCallback(async (query: string) => {
-    const cleaned = query.trim();
-    if (!cleaned) return;
+  const loadArtists = useCallback(async (artists: readonly string[]) => {
+    const cleaned = artists.map((a) => a.trim()).filter(Boolean);
+    if (cleaned.length === 0) return;
 
     fetchAbortRef.current?.abort();
     const controller = new AbortController();
     fetchAbortRef.current = controller;
 
-    setArtistLabel(cleaned);
-    setSearchInput(cleaned);
+    setSelectedArtists(cleaned);
     setIsLoading(true);
     setErrorMessage(null);
 
     try {
-      const tracks = await fetchArtistTracks(cleaned, { signal: controller.signal });
+      const { tracks, failedArtists } = await fetchMultipleArtistTracks(cleaned, {
+        signal: controller.signal,
+      });
       if (controller.signal.aborted) return;
+
       if (tracks.length === 0) {
         setOnlineTracks([]);
-        setErrorMessage(`ไม่พบเพลงที่มีเสียงตัวอย่างสำหรับ "${cleaned}" ลองเปลี่ยนชื่อศิลปิน`);
+        setErrorMessage(
+          `ไม่พบเพลงที่มีเสียงตัวอย่างสำหรับ "${formatArtistsLabel(cleaned)}" ลองเปลี่ยนชื่อศิลปิน`,
+        );
       } else {
         setOnlineTracks(tracks);
+        if (failedArtists.length > 0) {
+          showNotice(`โหลดบางศิลปินไม่สำเร็จ: ${failedArtists.join(', ')}`);
+        }
       }
     } catch (err) {
       if (controller.signal.aborted) return;
@@ -102,17 +141,19 @@ export function App() {
         setIsLoading(false);
       }
     }
-  }, []);
+  }, [showNotice]);
 
-  // Load Tattoo Colour by default on Home screen
+  // Initial artist load (either challenge artists or default Tattoo Colour)
   useEffect(() => {
-    void loadArtist(DEFAULT_ARTIST);
+    void loadArtists(initialChallenge ? initialChallenge.artists : [DEFAULT_ARTIST]);
     return () => {
       fetchAbortRef.current?.abort();
+      if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
       revokeLocalUrls();
       playerRef.current?.dispose();
     };
-  }, [loadArtist, revokeLocalUrls]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleToggleMute = () => {
     const nextMuted = sfx.toggleMute();
@@ -122,10 +163,65 @@ export function App() {
     }
   };
 
-  const handleSelectArtist = (artist: string) => {
+  const handleToggleArtist = (artist: string) => {
     sfx.playClick();
     setSourceMode('online');
-    void loadArtist(artist);
+    const exists = selectedArtists.some((a) => a.toLowerCase() === artist.toLowerCase());
+    if (exists) {
+      if (selectedArtists.length <= 1) {
+        showNotice('ต้องมีศิลปินอย่างน้อย 1 วงในรายการครับ');
+        return;
+      }
+      const next = selectedArtists.filter((a) => a.toLowerCase() !== artist.toLowerCase());
+      void loadArtists(next);
+    } else {
+      if (selectedArtists.length >= MAX_MIX_ARTISTS) {
+        showNotice(`เลือกมิกซ์ได้สูงสุด ${MAX_MIX_ARTISTS} ศิลปินครับ`);
+        return;
+      }
+      void loadArtists([...selectedArtists, artist]);
+    }
+  };
+
+  const handleAddCustomArtist = (artist: string) => {
+    const cleaned = artist.trim();
+    if (!cleaned) return;
+    sfx.playClick();
+    setSourceMode('online');
+    const exists = selectedArtists.some((a) => a.toLowerCase() === cleaned.toLowerCase());
+    if (exists) {
+      setSearchInput('');
+      showNotice(`มี "${cleaned}" อยู่ในมิกซ์แล้ว`);
+      return;
+    }
+    if (selectedArtists.length >= MAX_MIX_ARTISTS) {
+      showNotice(`เลือกมิกซ์ได้สูงสุด ${MAX_MIX_ARTISTS} ศิลปินครับ ลองเอาวงอื่นออกก่อนนะ`);
+      return;
+    }
+    setSearchInput('');
+    void loadArtists([...selectedArtists, cleaned]);
+  };
+
+  const handleRemoveArtist = (artist: string) => {
+    if (selectedArtists.length <= 1) {
+      showNotice('ต้องมีศิลปินอย่างน้อย 1 วงในรายการครับ');
+      return;
+    }
+    sfx.playClick();
+    const next = selectedArtists.filter((a) => a.toLowerCase() !== artist.toLowerCase());
+    void loadArtists(next);
+  };
+
+  const handleKeepOnlyArtist = (artist: string) => {
+    sfx.playClick();
+    void loadArtists([artist]);
+  };
+
+  const handleSelectMixPack = (pack: MixPack) => {
+    sfx.playClick();
+    setSourceMode('online');
+    setSearchInput('');
+    void loadArtists(pack.artists.slice(0, MAX_MIX_ARTISTS));
   };
 
   const handleLocalFilesSelected = (files: FileList) => {
@@ -152,7 +248,9 @@ export function App() {
   };
 
   const activeTracks = sourceMode === 'online' ? onlineTracks : localTracks;
-  const activeArtistLabel = sourceMode === 'online' ? artistLabel : 'ไฟล์เพลงในเครื่อง';
+  const activeArtistLabel =
+    sourceMode === 'online' ? formatArtistsLabel(selectedArtists) : 'ไฟล์เพลงในเครื่อง';
+  const isMixMode = sourceMode === 'online' && selectedArtists.length > 1;
 
   const getBestScoreFor = useCallback(
     (artist: string, diff: Difficulty): HighScoreEntry | null => {
@@ -162,21 +260,55 @@ export function App() {
     [highScores],
   );
 
-  const handleStartGame = (selectedDifficulty: Difficulty) => {
+  const startGameInternal = (
+    selectedDifficulty: Difficulty,
+    selectedRoundCount: RoundCount,
+    seed: number,
+    target: number | null,
+  ) => {
     if (activeTracks.length === 0) return;
     sfx.playClick();
     playerRef.current?.stop();
 
-    const builtRounds = buildGameRounds(activeTracks, selectedDifficulty, roundCount);
+    const builtRounds = buildGameRounds(
+      activeTracks,
+      selectedDifficulty,
+      selectedRoundCount,
+      seed,
+    );
     if (builtRounds.length === 0) return;
 
     setDifficulty(selectedDifficulty);
+    setRoundCount(selectedRoundCount);
+    setCurrentSeed(seed);
+    setActiveTargetScore(target);
     setRounds(builtRounds);
     setCurrentRoundIdx(0);
     setResults([]);
     setLatestResult(null);
     setLastSaveResult(null);
     setScreen('playing');
+  };
+
+  const handleStartGame = (selectedDifficulty: Difficulty) => {
+    const newSeed = generateRandomSeed();
+    startGameInternal(selectedDifficulty, roundCount, newSeed, null);
+  };
+
+  const handleAcceptChallenge = () => {
+    if (!incomingChallenge) return;
+    startGameInternal(
+      incomingChallenge.difficulty,
+      incomingChallenge.roundCount,
+      incomingChallenge.seed,
+      incomingChallenge.targetScore,
+    );
+  };
+
+  const handleDismissChallenge = () => {
+    sfx.playClick();
+    setIncomingChallenge(null);
+    setActiveTargetScore(null);
   };
 
   const handleRoundComplete = (params: {
@@ -251,15 +383,20 @@ export function App() {
               sfx.playClick();
               setSourceMode(mode);
             }}
-            artistLabel={artistLabel}
+            selectedArtists={selectedArtists}
             searchInput={searchInput}
             onSearchInputChange={setSearchInput}
-            onSelectArtist={handleSelectArtist}
+            onToggleArtist={handleToggleArtist}
+            onAddCustomArtist={handleAddCustomArtist}
+            onRemoveArtist={handleRemoveArtist}
+            onKeepOnlyArtist={handleKeepOnlyArtist}
+            onSelectMixPack={handleSelectMixPack}
+            noticeMessage={noticeMessage}
             tracks={onlineTracks}
             localTracks={localTracks}
             isLoading={isLoading}
             errorMessage={errorMessage}
-            onRetry={() => void loadArtist(artistLabel)}
+            onRetry={() => void loadArtists(selectedArtists)}
             onLocalFilesSelected={handleLocalFilesSelected}
             onClearLocalFiles={handleClearLocalFiles}
             roundCount={roundCount}
@@ -267,9 +404,11 @@ export function App() {
               sfx.playClick();
               setRoundCount(count);
             }}
-            highScores={highScores}
             getBestScoreFor={getBestScoreFor}
             onStartGame={handleStartGame}
+            incomingChallenge={incomingChallenge}
+            onAcceptChallenge={handleAcceptChallenge}
+            onDismissChallenge={handleDismissChallenge}
           />
         )}
 
@@ -277,6 +416,7 @@ export function App() {
           <GameplayScreen
             key={`${currentRound.roundNumber}-${currentRound.track.id}`}
             artistLabel={activeArtistLabel}
+            isMixMode={isMixMode}
             difficulty={difficulty}
             round={currentRound}
             totalRounds={rounds.length}
@@ -300,10 +440,18 @@ export function App() {
         {screen === 'summary' && (
           <SummaryScreen
             artistLabel={activeArtistLabel}
+            selectedArtists={selectedArtists}
+            sourceMode={sourceMode}
+            isMixMode={isMixMode}
             difficulty={difficulty}
+            roundCountSetting={roundCount}
+            seed={currentSeed}
+            targetScore={activeTargetScore}
             results={results}
             highScoreResult={lastSaveResult}
-            onReplay={() => handleStartGame(difficulty)}
+            onReplay={() =>
+              startGameInternal(difficulty, roundCount, currentSeed, activeTargetScore)
+            }
             onChangeArtist={handleGoHome}
           />
         )}

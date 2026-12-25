@@ -6,6 +6,7 @@ import {
 } from '../constants/gameConfig';
 import type { RawItunesTrack, Track } from '../types/game';
 import { normalizeItunesTracks, normalizeTitle } from '../utils/trackNormalizer';
+import { mergeArtistTracks } from '../utils/gameEngine';
 
 interface ItunesSearchResponse {
   resultCount?: number;
@@ -245,4 +246,50 @@ export async function fetchArtistTracks(
     artistCache.set(cacheKey, normalized);
   }
   return normalized;
+}
+
+/**
+ * Fetches tracks for 1–5 artists in parallel (reusing cache) and merges them
+ * deterministically so seeded challenge links match across devices.
+ */
+export async function fetchMultipleArtistTracks(
+  artists: readonly string[],
+  options: FetchArtistOptions = {},
+): Promise<{ tracks: Track[]; failedArtists: string[] }> {
+  const cleaned = artists.map((a) => a.trim()).filter(Boolean);
+  if (cleaned.length === 0) {
+    return { tracks: [], failedArtists: [] };
+  }
+
+  const settled = await Promise.all(
+    cleaned.map(async (artist) => {
+      try {
+        const list = await fetchArtistTracks(artist, options);
+        return { artist, list, ok: true as const };
+      } catch (err) {
+        if (isAbortError(err)) throw err;
+        return { artist, list: [] as Track[], ok: false as const };
+      }
+    }),
+  );
+
+  const successfulLists: Track[][] = [];
+  const failedArtists: string[] = [];
+
+  for (const item of settled) {
+    if (item.ok && item.list.length > 0) {
+      successfulLists.push(item.list);
+    } else if (!item.ok) {
+      failedArtists.push(item.artist);
+    }
+  }
+
+  if (successfulLists.length === 0 && failedArtists.length > 0) {
+    throw new Error(`ไม่สามารถโหลดเพลงของ ${failedArtists.join(', ')} ได้ กรุณาลองใหม่อีกครั้ง`);
+  }
+
+  return {
+    tracks: mergeArtistTracks(successfulLists),
+    failedArtists,
+  };
 }

@@ -8,6 +8,7 @@ import {
   getPoolForDifficulty,
   getUniqueAlbumArtworks,
   isGuessCorrect,
+  mergeArtistTracks,
 } from '../src/utils/gameEngine';
 import { normalizeTitle } from '../src/utils/trackNormalizer';
 
@@ -83,5 +84,44 @@ describe('gameEngine', () => {
     const covers = getUniqueAlbumArtworks(sampleTracks, 5);
     expect(covers).toHaveLength(5);
     expect(new Set(covers.map((c) => c.artworkUrl)).size).toBe(5);
+  });
+
+  it('builds identical round order and hard offsets for identical seed', () => {
+    const run1 = buildGameRounds(sampleTracks, 'hard', 10, 482913);
+    const run2 = buildGameRounds(sampleTracks, 'hard', 10, 482913);
+    expect(run1.map((r) => [r.track.id, r.startOffsetSec])).toEqual(
+      run2.map((r) => [r.track.id, r.startOffsetSec]),
+    );
+  });
+
+  it('uses entire eligible difficulty pool when requestedRounds is "all"', () => {
+    expect(buildGameRounds(sampleTracks, 'easy', 'all', 123)).toHaveLength(15);
+    expect(buildGameRounds(sampleTracks, 'medium', 'all', 123)).toHaveLength(20);
+    expect(buildGameRounds(sampleTracks, 'hard', 'all', 123)).toHaveLength(20);
+  });
+
+  it('merges multi-artist catalogs deterministically and deduplicates by title+artist', () => {
+    const bandA = [
+      makeTrack(1, { title: 'โกหก', artist: 'Tattoo Colour' }),
+      makeTrack(2, { title: 'ซิ่ง', artist: 'Tattoo Colour' }),
+    ];
+    const bandB = [
+      makeTrack(3, { title: 'พบกันใหม่', artist: 'Polycat' }),
+      makeTrack(4, { title: 'โกหก!', artist: 'Tattoo Colour' }),
+    ];
+
+    const mergedAB = mergeArtistTracks([bandA, bandB]);
+    const mergedBA = mergeArtistTracks([bandB, bandA]);
+    expect(mergedAB).toHaveLength(3);
+    expect(mergedAB.map((t) => `${t.title}:${t.artist}`)).toEqual(
+      mergedBA.map((t) => `${t.title}:${t.artist}`),
+    );
+  });
+
+  it('randomizes local full tracks (> 25s) within [5%, 80%] in hard mode', () => {
+    expect(computeStartOffset('hard', 200, 10, () => 0, true)).toBe(10);
+    expect(computeStartOffset('hard', 200, 10, () => 0.999999, true)).toBe(160);
+    // Clamped safely when 80% exceeds duration - maxSliceSec
+    expect(computeStartOffset('hard', 30, 10, () => 0.999999, true)).toBe(20);
   });
 });

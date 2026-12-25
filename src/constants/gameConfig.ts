@@ -1,4 +1,4 @@
-import type { Difficulty, RoundCount } from '../types/game';
+import type { Difficulty, MixPack, RoundCount } from '../types/game';
 
 export const PRESET_ARTISTS: readonly string[] = [
   'Tattoo Colour',
@@ -14,8 +14,37 @@ export const PRESET_ARTISTS: readonly string[] = [
 ];
 
 export const DEFAULT_ARTIST = 'Tattoo Colour';
+export const MAX_MIX_ARTISTS = 5;
 
-export const ROUND_COUNT_OPTIONS: readonly RoundCount[] = [5, 10, 15];
+export const MIX_PACKS: readonly MixPack[] = [
+  {
+    id: 'thai-indie',
+    label: 'อินดี้ไทย Mix',
+    emoji: '🎸',
+    artists: ['Tattoo Colour', 'Polycat', 'Tilly Birds', 'Three Man Down'],
+    color: '#FB8C00',
+  },
+  {
+    id: 'tpop-hits',
+    label: 'T-Pop ฮิต Mix',
+    emoji: '✨',
+    artists: ['Nont Tanont', 'Bowkylion', 'Jeff Satur'],
+    color: '#EC407A',
+  },
+  {
+    id: 'inter-jpop',
+    label: 'Inter & J-Pop Mix',
+    emoji: '🌏',
+    artists: ['YOASOBI', 'Taylor Swift'],
+    color: '#1E88E5',
+  },
+];
+
+export const ROUND_COUNT_OPTIONS: readonly RoundCount[] = [5, 10, 15, 20, 'all'];
+
+export function formatRoundCountLabel(count: RoundCount): string {
+  return count === 'all' ? 'ทั้งหมด' : `${count} ข้อ`;
+}
 
 export const INITIAL_SLICE_SEC = 0.5;
 export const SLICE_STEP_SEC = 0.5;
@@ -28,6 +57,7 @@ export const MIN_CORRECT_POINTS = 10;
 export const EASY_TOP_TRACKS_LIMIT = 15;
 export const HARD_OFFSET_MIN_SEC = 4;
 export const HARD_OFFSET_MAX_SEC = 18;
+export const LOCAL_FULL_TRACK_THRESHOLD_SEC = 25;
 export const DEFAULT_PREVIEW_DURATION_SEC = 30;
 export const SLICE_SAFETY_BUFFER_MS = 120;
 

@@ -20,6 +20,7 @@ export interface SlicePlayParams {
   url: string;
   startOffsetSec: number;
   durationSec: number;
+  resolveOffset?: (realDurationSec: number) => number;
   onProgress?: (elapsedSec: number, durationSec: number) => void;
   onStateChange?: (isPlaying: boolean) => void;
   onEnded?: () => void;
@@ -191,7 +192,12 @@ export class SlicePlayer {
       return;
     }
 
-    const clampedStart = this.clampStartOffset(audio, params.startOffsetSec, durationSec);
+    const effectiveStart =
+      params.resolveOffset && Number.isFinite(audio.duration) && audio.duration > 0
+        ? params.resolveOffset(audio.duration)
+        : params.startOffsetSec;
+
+    const clampedStart = this.clampStartOffset(audio, effectiveStart, durationSec);
     try {
       audio.currentTime = clampedStart;
     } catch {

@@ -18,6 +18,7 @@ import {
 } from '../constants/gameConfig';
 import type { Difficulty, GameRound, Track } from '../types/game';
 import {
+  computeStartOffset,
   filterAutocompleteTracks,
   getNextAllowedSlice,
   isGuessCorrect,
@@ -28,6 +29,7 @@ import { RetroStripeBar } from './RetroStripeBar';
 
 interface GameplayScreenProps {
   artistLabel: string;
+  isMixMode: boolean;
   difficulty: Difficulty;
   round: GameRound;
   totalRounds: number;
@@ -44,6 +46,7 @@ interface GameplayScreenProps {
 
 export function GameplayScreen({
   artistLabel,
+  isMixMode,
   difficulty,
   round,
   totalRounds,
@@ -80,13 +83,32 @@ export function GameplayScreen({
   const playheadPct = Math.min(100, (elapsedSec / MAX_SLICE_SEC) * 100);
   const canExtend = allowedSec < MAX_SLICE_SEC;
 
+  const resolvedLocalOffsetRef = useRef<number | null>(null);
+
   const triggerPlaySlice = (durationToPlay: number) => {
     setAudioError(null);
     setElapsedSec(0);
+    const shouldResolveLocalOffset =
+      difficulty === 'hard' && round.track.source === 'local';
+
     void player.playSlice({
       url: round.track.previewUrl,
       startOffsetSec: round.startOffsetSec,
       durationSec: durationToPlay,
+      resolveOffset: shouldResolveLocalOffset
+        ? (realDuration) => {
+            if (resolvedLocalOffsetRef.current === null) {
+              resolvedLocalOffsetRef.current = computeStartOffset(
+                'hard',
+                realDuration,
+                MAX_SLICE_SEC,
+                Math.random,
+                true,
+              );
+            }
+            return resolvedLocalOffsetRef.current;
+          }
+        : undefined,
       onProgress: (elapsed) => setElapsedSec(elapsed),
       onStateChange: (playing) => setIsPlaying(playing),
       onEnded: () => setElapsedSec(durationToPlay),
@@ -423,7 +445,14 @@ export function GameplayScreen({
                           : 'hover:bg-[#FFF8E7] text-[#18181B]'
                       }`}
                     >
-                      <span className="truncate">{track.title}</span>
+                      <div className="min-w-0 flex flex-col">
+                        <span className="truncate">{track.title}</span>
+                        {isMixMode && (
+                          <span className="text-xs font-medium text-[#71717A] truncate">
+                            {track.artist}
+                          </span>
+                        )}
+                      </div>
                       <span className="text-xs font-medium text-[#52525B] truncate max-w-[120px] shrink-0">
                         {track.album}
                       </span>

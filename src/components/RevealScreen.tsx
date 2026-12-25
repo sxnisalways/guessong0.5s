@@ -125,7 +125,7 @@ export function RevealScreen({
             <h2 className="font-display font-extrabold text-2xl sm:text-3xl leading-tight break-words">
               {result.track.title}
             </h2>
-            <p className="text-base sm:text-lg font-bold text-[#3F3F46]">
+            <p className="text-base sm:text-lg font-bold text-[#3F3F46]" data-testid="reveal-artist">
               {result.track.artist}
             </p>
             <p className="text-sm font-medium text-[#52525B]">
