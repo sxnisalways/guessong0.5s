@@ -331,17 +331,60 @@ export function SummaryScreen({
         >
           {submittedResult ? (
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div
-                data-testid="lb-submitted-pill"
-                className="inline-flex items-center gap-2 rounded-full bg-[#DCFCE7] border-2 border-[#18181B] px-4 py-2 text-sm font-display font-extrabold text-[#14532D]"
-              >
-                <Check className="w-4 h-4 shrink-0" />
-                <span>
-                  {submittedResult.rank !== null
-                    ? `บันทึกขึ้นอันดับ #${submittedResult.rank} แล้ว!`
-                    : 'บันทึกคะแนนขึ้นบอร์ดแล้ว!'}
-                </span>
-              </div>
+              {(() => {
+                const status = submittedResult.status;
+                if (status === 'updated') {
+                  return (
+                    <div
+                      data-testid="lb-submitted-pill"
+                      data-status="updated"
+                      role="status"
+                      className="inline-flex items-center gap-2 rounded-[14px] bg-[#DCFCE7] border-2 border-[#18181B] shadow-[2px_2px_0_#18181B] px-4 py-2 text-sm font-display font-extrabold leading-snug text-[#14532D]"
+                    >
+                      <Sparkles className="w-4 h-4 shrink-0" />
+                      <span>
+                        {submittedResult.rank !== null
+                          ? `ทำลายสถิติเดิม! อัปเดตเป็นอันดับ #${submittedResult.rank} แล้ว`
+                          : 'ทำลายสถิติเดิม! อัปเดตคะแนนแล้ว'}
+                      </span>
+                    </div>
+                  );
+                }
+                if (status === 'kept_best') {
+                  const bestScore =
+                    submittedResult.previousBestScore ?? submittedResult.entry?.score ?? totalScore;
+                  return (
+                    <div
+                      data-testid="lb-submitted-pill"
+                      data-status="kept_best"
+                      role="status"
+                      className="inline-flex items-center gap-2 rounded-[14px] bg-[#FEF3C7] border-2 border-[#18181B] shadow-[2px_2px_0_#18181B] px-4 py-2 text-sm font-display font-extrabold leading-snug text-[#18181B]"
+                    >
+                      <Trophy className="w-4 h-4 shrink-0 text-[#B45309]" />
+                      <span>
+                        {submittedResult.rank !== null
+                          ? `สถิติเดิมของคุณดีกว่า (${bestScore} pt) — คงอันดับ #${submittedResult.rank} ไว้ให้แล้ว`
+                          : `สถิติเดิมของคุณดีกว่า (${bestScore} pt) — คงสถิติเดิมไว้ให้แล้ว`}
+                      </span>
+                    </div>
+                  );
+                }
+                return (
+                  <div
+                    data-testid="lb-submitted-pill"
+                    data-status="created"
+                    role="status"
+                    className="inline-flex items-center gap-2 rounded-[14px] bg-[#DCFCE7] border-2 border-[#18181B] px-4 py-2 text-sm font-display font-extrabold leading-snug text-[#14532D]"
+                  >
+                    <Check className="w-4 h-4 shrink-0" />
+                    <span>
+                      {submittedResult.rank !== null
+                        ? `บันทึกขึ้นอันดับ #${submittedResult.rank} แล้ว!`
+                        : 'บันทึกคะแนนแล้ว!'}
+                    </span>
+                  </div>
+                );
+              })()}
               <button
                 type="button"
                 data-testid="lb-view-after-submit-btn"

@@ -13,6 +13,7 @@ import {
   fetchLeaderboard,
   getSavedNickname,
   listLocalArtistKeys,
+  normalizeNicknameKey,
 } from '../services/leaderboardService';
 import type {
   Difficulty,
@@ -139,9 +140,9 @@ export function LeaderboardModal({
       const idx = entries.findIndex((e) => e.id === highlightEntryId);
       if (idx >= 0) return { rank: idx + 1, entry: entries[idx] };
     }
-    const savedName = getSavedNickname().toLowerCase();
-    if (!savedName) return null;
-    const idx = entries.findIndex((e) => e.nickname.trim().toLowerCase() === savedName);
+    const savedKey = normalizeNicknameKey(getSavedNickname());
+    if (!savedKey) return null;
+    const idx = entries.findIndex((e) => normalizeNicknameKey(e.nickname) === savedKey);
     if (idx >= 0) return { rank: idx + 1, entry: entries[idx] };
     return null;
   }, [entries, highlightEntryId]);
@@ -303,7 +304,10 @@ export function LeaderboardModal({
               {entries.map((entry, idx) => {
                 const rank = idx + 1;
                 const isHighlighted =
-                  playerHighlight?.entry.id === entry.id;
+                  playerHighlight !== null &&
+                  (playerHighlight.entry.id === entry.id ||
+                    normalizeNicknameKey(playerHighlight.entry.nickname) ===
+                      normalizeNicknameKey(entry.nickname));
                 return (
                   <li
                     key={entry.id}

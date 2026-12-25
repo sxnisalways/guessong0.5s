@@ -99,6 +99,8 @@ export interface ChallengeParams {
 
 export type LeaderboardMode = 'online' | 'local';
 
+export type LeaderboardSubmitStatus = 'created' | 'updated' | 'kept_best';
+
 export interface LeaderboardEntry {
   id: string;
   nickname: string;
@@ -112,6 +114,7 @@ export interface LeaderboardEntry {
 export interface LeaderboardResponse {
   mode: LeaderboardMode;
   entries: LeaderboardEntry[];
+  total?: number;
 }
 
 export interface LeaderboardSubmitPayload {
@@ -126,7 +129,10 @@ export interface LeaderboardSubmitPayload {
 
 export interface LeaderboardSubmitResult {
   mode: LeaderboardMode;
+  status: LeaderboardSubmitStatus;
+  previousBestScore?: number;
   rank: number | null;
+  total?: number;
   entries: LeaderboardEntry[];
   entry?: LeaderboardEntry;
 }

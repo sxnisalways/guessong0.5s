@@ -1,4 +1,9 @@
-import type { Difficulty, LeaderboardEntry, RoundCount } from '../src/types/game';
+import type {
+  Difficulty,
+  LeaderboardEntry,
+  LeaderboardSubmitStatus,
+  RoundCount,
+} from '../src/types/game';
 
 const VALID_DIFFS = new Set<Difficulty>(['easy', 'medium', 'hard']);
 const VALID_ROUNDS = new Set<string>(['5', '10', '15', '20', 'all']);
@@ -228,6 +233,10 @@ export function computeCompositeScore(score: number, avgSec: number | null): num
   return score * 100_000 + (99999 - avgMs);
 }
 
+export function normalizeNicknameKey(nickname: string): string {
+  return nickname.trim().replace(/\s+/g, ' ').toLocaleLowerCase();
+}
+
 export function compareLeaderboardEntries(a: LeaderboardEntry, b: LeaderboardEntry): number {
   if (b.score !== a.score) return b.score - a.score;
   const aAvg = a.avgSec === null ? Number.POSITIVE_INFINITY : a.avgSec;
@@ -236,13 +245,40 @@ export function compareLeaderboardEntries(a: LeaderboardEntry, b: LeaderboardEnt
   return a.createdAt.localeCompare(b.createdAt);
 }
 
+function isStrictlyBetterEntry(candidate: LeaderboardEntry, existing: LeaderboardEntry): boolean {
+  if (candidate.score !== existing.score) return candidate.score > existing.score;
+  const candidateAvg = candidate.avgSec === null ? Number.POSITIVE_INFINITY : candidate.avgSec;
+  const existingAvg = existing.avgSec === null ? Number.POSITIVE_INFINITY : existing.avgSec;
+  return candidateAvg < existingAvg;
+}
+
 export function sortLeaderboardEntries(entries: readonly LeaderboardEntry[]): LeaderboardEntry[] {
   return [...entries].sort(compareLeaderboardEntries);
 }
 
-function parseEntryList(rawResult: unknown): LeaderboardEntry[] {
+export function deduplicateLeaderboardEntries(
+  entries: readonly LeaderboardEntry[],
+): LeaderboardEntry[] {
+  const bestByNickname = new Map<string, LeaderboardEntry>();
+  for (const entry of entries) {
+    const key = normalizeNicknameKey(entry.nickname);
+    if (!key) continue;
+    const current = bestByNickname.get(key);
+    if (!current || compareLeaderboardEntries(entry, current) < 0) {
+      bestByNickname.set(key, entry);
+    }
+  }
+  return sortLeaderboardEntries(Array.from(bestByNickname.values()));
+}
+
+interface RawRedisMember {
+  raw: string;
+  entry: LeaderboardEntry;
+}
+
+function parseRawMembers(rawResult: unknown): RawRedisMember[] {
   if (!Array.isArray(rawResult)) return [];
-  const entries: LeaderboardEntry[] = [];
+  const members: RawRedisMember[] = [];
   for (const item of rawResult) {
     if (typeof item !== 'string') continue;
     try {
@@ -258,24 +294,31 @@ function parseEntryList(rawResult: unknown): LeaderboardEntry[] {
         Number.isFinite(parsed.totalRounds) &&
         typeof parsed.createdAt === 'string'
       ) {
-        entries.push({
-          id: parsed.id,
-          nickname: parsed.nickname,
-          score: parsed.score,
-          maxScore: parsed.maxScore,
-          avgSec:
-            typeof parsed.avgSec === 'number' && Number.isFinite(parsed.avgSec)
-              ? parsed.avgSec
-              : null,
-          totalRounds: parsed.totalRounds,
-          createdAt: parsed.createdAt,
+        members.push({
+          raw: item,
+          entry: {
+            id: parsed.id,
+            nickname: parsed.nickname,
+            score: parsed.score,
+            maxScore: parsed.maxScore,
+            avgSec:
+              typeof parsed.avgSec === 'number' && Number.isFinite(parsed.avgSec)
+                ? parsed.avgSec
+                : null,
+            totalRounds: parsed.totalRounds,
+            createdAt: parsed.createdAt,
+          },
         });
       }
     } catch {
       // Skip malformed entry.
     }
   }
-  return entries;
+  return members;
+}
+
+function parseEntryList(rawResult: unknown): LeaderboardEntry[] {
+  return parseRawMembers(rawResult).map((member) => member.entry);
 }
 
 function createEntryId(): string {
@@ -322,7 +365,7 @@ export async function GET(request: Request, options: ApiOptions = {}): Promise<R
         Authorization: `Bearer ${config.token}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify(['ZREVRANGE', redisKey, 0, MAX_STORED - 1]),
+      body: JSON.stringify(['ZREVRANGE', redisKey, 0, -1]),
     });
 
     if (!res.ok) {
@@ -330,8 +373,15 @@ export async function GET(request: Request, options: ApiOptions = {}): Promise<R
     }
 
     const data = (await res.json()) as { result?: unknown };
-    const entries = sortLeaderboardEntries(parseEntryList(data.result)).slice(0, limit);
-    return jsonResponse({ mode: 'online', entries }, 200);
+    const deduplicated = deduplicateLeaderboardEntries(parseEntryList(data.result));
+    return jsonResponse(
+      {
+        mode: 'online',
+        entries: deduplicated.slice(0, limit),
+        total: deduplicated.length,
+      },
+      200,
+    );
   } catch {
     return jsonResponse({ mode: 'unconfigured', entries: [] }, 200);
   }
@@ -358,7 +408,7 @@ export async function POST(request: Request, options: ApiOptions = {}): Promise<
   const { nickname, artistKey, diff, rounds, totalRounds, maxScore, score, avgSec } =
     validation.value;
   const redisKey = buildLeaderboardRedisKey(artistKey, diff, rounds);
-  const entry: LeaderboardEntry = {
+  const newEntry: LeaderboardEntry = {
     id: createEntryId(),
     nickname,
     score,
@@ -370,38 +420,165 @@ export async function POST(request: Request, options: ApiOptions = {}): Promise<
 
   const compositeScore = computeCompositeScore(score, avgSec);
   const fetchImpl = options.fetchFn ?? fetch;
+  const playerKey = normalizeNicknameKey(nickname);
 
   try {
-    const res = await fetchImpl(`${config.url}/pipeline`, {
+    const readRes = await fetchImpl(config.url, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${config.token}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify([
-        ['ZADD', redisKey, compositeScore, JSON.stringify(entry)],
-        ['ZREMRANGEBYRANK', redisKey, 0, -(MAX_STORED + 1)],
-        ['ZREVRANGE', redisKey, 0, MAX_STORED - 1],
-      ]),
+      body: JSON.stringify(['ZREVRANGE', redisKey, 0, -1]),
     });
 
-    if (!res.ok) {
+    if (!readRes.ok) {
       return jsonResponse({ mode: 'unconfigured', saved: false }, 200);
     }
 
-    const pipelineData = (await res.json()) as Array<{ result?: unknown }>;
-    const listResult = Array.isArray(pipelineData) ? pipelineData[2]?.result : undefined;
-    const sorted = sortLeaderboardEntries(parseEntryList(listResult));
-    const idx = sorted.findIndex((item) => item.id === entry.id);
+    const readData = (await readRes.json()) as { result?: unknown };
+    const existingMembers = parseRawMembers(readData.result);
+    const matchedMembers = existingMembers
+      .filter((member) => normalizeNicknameKey(member.entry.nickname) === playerKey)
+      .sort((a, b) => compareLeaderboardEntries(a.entry, b.entry));
+
+    if (matchedMembers.length === 0) {
+      const pipeRes = await fetchImpl(`${config.url}/pipeline`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${config.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify([
+          ['ZADD', redisKey, compositeScore, JSON.stringify(newEntry)],
+          ['ZREMRANGEBYRANK', redisKey, 0, -(MAX_STORED + 1)],
+          ['ZREVRANGE', redisKey, 0, -1],
+        ]),
+      });
+
+      if (!pipeRes.ok) {
+        return jsonResponse({ mode: 'unconfigured', saved: false }, 200);
+      }
+
+      const pipelineData = (await pipeRes.json()) as Array<{ result?: unknown }>;
+      const listResult = Array.isArray(pipelineData) ? pipelineData[2]?.result : undefined;
+      const deduplicated = Array.isArray(listResult)
+        ? deduplicateLeaderboardEntries(parseEntryList(listResult))
+        : deduplicateLeaderboardEntries([
+            ...existingMembers.map((member) => member.entry),
+            newEntry,
+          ]);
+      const idx = deduplicated.findIndex((item) => item.id === newEntry.id);
+      const rank = idx >= 0 ? idx + 1 : null;
+      const status: LeaderboardSubmitStatus = 'created';
+
+      return jsonResponse(
+        {
+          mode: 'online',
+          saved: true,
+          status,
+          rank,
+          total: deduplicated.length,
+          entries: deduplicated.slice(0, DEFAULT_LIMIT),
+          entry: newEntry,
+        },
+        200,
+      );
+    }
+
+    const bestExisting = matchedMembers[0].entry;
+
+    if (isStrictlyBetterEntry(newEntry, bestExisting)) {
+      const pipeRes = await fetchImpl(`${config.url}/pipeline`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${config.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify([
+          ['ZREM', redisKey, ...matchedMembers.map((member) => member.raw)],
+          ['ZADD', redisKey, compositeScore, JSON.stringify(newEntry)],
+          ['ZREMRANGEBYRANK', redisKey, 0, -(MAX_STORED + 1)],
+          ['ZREVRANGE', redisKey, 0, -1],
+        ]),
+      });
+
+      if (!pipeRes.ok) {
+        return jsonResponse({ mode: 'unconfigured', saved: false }, 200);
+      }
+
+      const pipelineData = (await pipeRes.json()) as Array<{ result?: unknown }>;
+      const listResult = Array.isArray(pipelineData) ? pipelineData[3]?.result : undefined;
+      const deduplicated = Array.isArray(listResult)
+        ? deduplicateLeaderboardEntries(parseEntryList(listResult))
+        : deduplicateLeaderboardEntries([
+            ...existingMembers
+              .filter((member) => normalizeNicknameKey(member.entry.nickname) !== playerKey)
+              .map((member) => member.entry),
+            newEntry,
+          ]);
+      const idx = deduplicated.findIndex((item) => item.id === newEntry.id);
+      const rank = idx >= 0 ? idx + 1 : null;
+      const status: LeaderboardSubmitStatus = 'updated';
+
+      return jsonResponse(
+        {
+          mode: 'online',
+          saved: true,
+          status,
+          previousBestScore: bestExisting.score,
+          rank,
+          total: deduplicated.length,
+          entries: deduplicated.slice(0, DEFAULT_LIMIT),
+          entry: newEntry,
+        },
+        200,
+      );
+    }
+
+    const staleDuplicates = matchedMembers.slice(1).map((member) => member.raw);
+    let deduplicated: LeaderboardEntry[];
+
+    if (staleDuplicates.length > 0) {
+      const pipeRes = await fetchImpl(`${config.url}/pipeline`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${config.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify([
+          ['ZREM', redisKey, ...staleDuplicates],
+          ['ZREVRANGE', redisKey, 0, -1],
+        ]),
+      });
+
+      if (!pipeRes.ok) {
+        return jsonResponse({ mode: 'unconfigured', saved: false }, 200);
+      }
+
+      const pipelineData = (await pipeRes.json()) as Array<{ result?: unknown }>;
+      const listResult = Array.isArray(pipelineData) ? pipelineData[1]?.result : undefined;
+      deduplicated = Array.isArray(listResult)
+        ? deduplicateLeaderboardEntries(parseEntryList(listResult))
+        : deduplicateLeaderboardEntries(existingMembers.map((member) => member.entry));
+    } else {
+      deduplicated = deduplicateLeaderboardEntries(existingMembers.map((member) => member.entry));
+    }
+
+    const idx = deduplicated.findIndex((item) => item.id === bestExisting.id);
     const rank = idx >= 0 ? idx + 1 : null;
+    const status: LeaderboardSubmitStatus = 'kept_best';
 
     return jsonResponse(
       {
         mode: 'online',
         saved: true,
+        status,
+        previousBestScore: bestExisting.score,
         rank,
-        entries: sorted.slice(0, DEFAULT_LIMIT),
-        entry,
+        total: deduplicated.length,
+        entries: deduplicated.slice(0, DEFAULT_LIMIT),
+        entry: bestExisting,
       },
       200,
     );

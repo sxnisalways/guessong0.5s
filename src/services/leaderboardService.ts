@@ -13,6 +13,7 @@ import type {
   LeaderboardResponse,
   LeaderboardSubmitPayload,
   LeaderboardSubmitResult,
+  LeaderboardSubmitStatus,
   RoundCount,
 } from '../types/game';
 import { normalizeTitle } from '../utils/trackNormalizer';
@@ -48,6 +49,26 @@ export function buildArtistKey(artists: readonly string[]): string {
     .slice(0, 120);
 }
 
+const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F]/g;
+const VALID_SUBMIT_STATUSES = new Set<LeaderboardSubmitStatus>([
+  'created',
+  'updated',
+  'kept_best',
+]);
+
+export function normalizeNicknameKey(nickname: string): string {
+  return nickname.trim().replace(/\s+/g, ' ').toLocaleLowerCase();
+}
+
+function cleanDisplayNickname(raw: string): string {
+  return raw
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(CONTROL_CHARS_RE, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 20);
+}
+
 function normalizeLocalBucketKey(artistKey: string, diff: Difficulty, rounds: RoundCount): string {
   const norm = normalizeTitle(artistKey) || artistKey.trim().toLowerCase() || 'unknown';
   return `${norm}::${diff}::${String(rounds)}`;
@@ -59,6 +80,28 @@ function compareEntries(a: LeaderboardEntry, b: LeaderboardEntry): number {
   const bAvg = b.avgSec === null ? Number.POSITIVE_INFINITY : b.avgSec;
   if (aAvg !== bAvg) return aAvg - bAvg;
   return a.createdAt.localeCompare(b.createdAt);
+}
+
+function isStrictlyBetterEntry(candidate: LeaderboardEntry, existing: LeaderboardEntry): boolean {
+  if (candidate.score !== existing.score) return candidate.score > existing.score;
+  const candidateAvg = candidate.avgSec === null ? Number.POSITIVE_INFINITY : candidate.avgSec;
+  const existingAvg = existing.avgSec === null ? Number.POSITIVE_INFINITY : existing.avgSec;
+  return candidateAvg < existingAvg;
+}
+
+export function deduplicateLeaderboardEntries(
+  entries: readonly LeaderboardEntry[],
+): LeaderboardEntry[] {
+  const bestByNickname = new Map<string, LeaderboardEntry>();
+  for (const entry of entries) {
+    const key = normalizeNicknameKey(entry.nickname);
+    if (!key) continue;
+    const current = bestByNickname.get(key);
+    if (!current || compareEntries(entry, current) < 0) {
+      bestByNickname.set(key, entry);
+    }
+  }
+  return Array.from(bestByNickname.values()).sort(compareEntries);
 }
 
 function createLocalId(): string {
@@ -140,12 +183,21 @@ function readLocalEntries(
   rounds: RoundCount,
   limit: number,
   storage: StorageLike | null,
-): LeaderboardEntry[] {
+): { entries: LeaderboardEntry[]; total: number } {
   const map = readLocalMap(storage);
   const bucketKey = normalizeLocalBucketKey(artistKey, diff, rounds);
   const bucket = map[bucketKey];
-  if (!bucket) return [];
-  return [...bucket.entries].sort(compareEntries).slice(0, limit);
+  if (!bucket) return { entries: [], total: 0 };
+
+  const deduped = deduplicateLeaderboardEntries(bucket.entries);
+  if (deduped.length < bucket.entries.length) {
+    map[bucketKey] = {
+      artistKey: bucket.artistKey,
+      entries: deduped.slice(0, LEADERBOARD_MAX_STORED),
+    };
+    writeLocalMap(map, storage);
+  }
+  return { entries: deduped.slice(0, limit), total: deduped.length };
 }
 
 function isJsonContentType(response: Response): boolean {
@@ -222,11 +274,20 @@ export async function fetchLeaderboard(
         headers: { Accept: 'application/json' },
       });
       if (res.ok && isJsonContentType(res)) {
-        const data = (await res.json()) as { mode?: unknown; entries?: unknown };
+        const data = (await res.json()) as {
+          mode?: unknown;
+          entries?: unknown;
+          total?: unknown;
+        };
         if (data.mode === 'online' && Array.isArray(data.entries)) {
+          const entries = data.entries as LeaderboardEntry[];
           return {
             mode: 'online',
-            entries: data.entries as LeaderboardEntry[],
+            entries,
+            total:
+              typeof data.total === 'number' && Number.isFinite(data.total)
+                ? data.total
+                : entries.length,
           };
         }
       }
@@ -235,9 +296,11 @@ export async function fetchLeaderboard(
     }
   }
 
+  const local = readLocalEntries(params.artistKey, params.diff, params.rounds, limit, storage);
   return {
     mode: 'local',
-    entries: readLocalEntries(params.artistKey, params.diff, params.rounds, limit, storage),
+    entries: local.entries,
+    total: local.total,
   };
 }
 
@@ -247,12 +310,12 @@ export async function submitLeaderboardScore(
 ): Promise<LeaderboardSubmitResult> {
   const storage = options.storage !== undefined ? options.storage : getDefaultStorage();
   const fetchImpl = options.fetchFn ?? (typeof fetch !== 'undefined' ? fetch : undefined);
-  const trimmedNickname = payload.nickname.trim().slice(0, 20);
-  saveNickname(trimmedNickname, storage);
+  const cleanedNickname = cleanDisplayNickname(payload.nickname);
+  saveNickname(cleanedNickname, storage);
 
   const normalizedPayload: LeaderboardSubmitPayload = {
     ...payload,
-    nickname: trimmedNickname,
+    nickname: cleanedNickname,
   };
 
   if (fetchImpl) {
@@ -270,17 +333,37 @@ export async function submitLeaderboardScore(
         const data = (await res.json()) as {
           mode?: unknown;
           saved?: unknown;
+          status?: unknown;
+          previousBestScore?: unknown;
           rank?: unknown;
+          total?: unknown;
           entries?: unknown;
           entry?: unknown;
         };
         if (data.mode === 'online' && data.saved === true && Array.isArray(data.entries)) {
-          return {
+          const status: LeaderboardSubmitStatus =
+            typeof data.status === 'string' &&
+            VALID_SUBMIT_STATUSES.has(data.status as LeaderboardSubmitStatus)
+              ? (data.status as LeaderboardSubmitStatus)
+              : 'created';
+          const entries = data.entries as LeaderboardEntry[];
+          const result: LeaderboardSubmitResult = {
             mode: 'online',
+            status,
             rank: typeof data.rank === 'number' ? data.rank : null,
-            entries: data.entries as LeaderboardEntry[],
+            entries,
             entry: data.entry as LeaderboardEntry | undefined,
           };
+          if (
+            typeof data.previousBestScore === 'number' &&
+            Number.isFinite(data.previousBestScore)
+          ) {
+            result.previousBestScore = data.previousBestScore;
+          }
+          if (typeof data.total === 'number' && Number.isFinite(data.total)) {
+            result.total = data.total;
+          }
+          return result;
         }
       }
     } catch {
@@ -288,9 +371,9 @@ export async function submitLeaderboardScore(
     }
   }
 
-  const entry: LeaderboardEntry = {
+  const newEntry: LeaderboardEntry = {
     id: createLocalId(),
-    nickname: trimmedNickname,
+    nickname: cleanedNickname,
     score: normalizedPayload.score,
     maxScore: normalizedPayload.totalRounds * MAX_POINTS_PER_ROUND,
     avgSec: normalizedPayload.avgSec,
@@ -304,21 +387,85 @@ export async function submitLeaderboardScore(
     normalizedPayload.diff,
     normalizedPayload.rounds,
   );
-  const existing = map[bucketKey]?.entries ?? [];
-  const merged = [...existing, entry].sort(compareEntries).slice(0, LEADERBOARD_MAX_STORED);
-  map[bucketKey] = {
-    artistKey: normalizedPayload.artistKey,
-    entries: merged,
-  };
-  writeLocalMap(map, storage);
+  const existingRaw = map[bucketKey]?.entries ?? [];
+  const existingDeduped = deduplicateLeaderboardEntries(existingRaw);
+  const hadLegacyDuplicates = existingDeduped.length < existingRaw.length;
+  const playerKey = normalizeNicknameKey(cleanedNickname);
+  const existingBest = existingDeduped.find(
+    (item) => normalizeNicknameKey(item.nickname) === playerKey,
+  );
 
-  const idx = merged.findIndex((item) => item.id === entry.id);
+  if (!existingBest) {
+    const merged = deduplicateLeaderboardEntries([...existingDeduped, newEntry]).slice(
+      0,
+      LEADERBOARD_MAX_STORED,
+    );
+    map[bucketKey] = {
+      artistKey: map[bucketKey]?.artistKey ?? normalizedPayload.artistKey,
+      entries: merged,
+    };
+    writeLocalMap(map, storage);
+
+    const idx = merged.findIndex((item) => item.id === newEntry.id);
+    const rank = idx >= 0 ? idx + 1 : null;
+
+    return {
+      mode: 'local',
+      status: 'created',
+      rank,
+      total: merged.length,
+      entries: merged.slice(0, LEADERBOARD_DEFAULT_LIMIT),
+      entry: newEntry,
+    };
+  }
+
+  if (isStrictlyBetterEntry(newEntry, existingBest)) {
+    const withoutPlayer = existingDeduped.filter(
+      (item) => normalizeNicknameKey(item.nickname) !== playerKey,
+    );
+    const merged = deduplicateLeaderboardEntries([...withoutPlayer, newEntry]).slice(
+      0,
+      LEADERBOARD_MAX_STORED,
+    );
+    map[bucketKey] = {
+      artistKey: map[bucketKey]?.artistKey ?? normalizedPayload.artistKey,
+      entries: merged,
+    };
+    writeLocalMap(map, storage);
+
+    const idx = merged.findIndex((item) => item.id === newEntry.id);
+    const rank = idx >= 0 ? idx + 1 : null;
+
+    return {
+      mode: 'local',
+      status: 'updated',
+      previousBestScore: existingBest.score,
+      rank,
+      total: merged.length,
+      entries: merged.slice(0, LEADERBOARD_DEFAULT_LIMIT),
+      entry: newEntry,
+    };
+  }
+
+  const cleaned = existingDeduped.slice(0, LEADERBOARD_MAX_STORED);
+  if (hadLegacyDuplicates || cleaned.length !== existingRaw.length) {
+    map[bucketKey] = {
+      artistKey: map[bucketKey]?.artistKey ?? normalizedPayload.artistKey,
+      entries: cleaned,
+    };
+    writeLocalMap(map, storage);
+  }
+
+  const idx = cleaned.findIndex((item) => item.id === existingBest.id);
   const rank = idx >= 0 ? idx + 1 : null;
 
   return {
     mode: 'local',
+    status: 'kept_best',
+    previousBestScore: existingBest.score,
     rank,
-    entries: merged.slice(0, LEADERBOARD_DEFAULT_LIMIT),
-    entry,
+    total: cleaned.length,
+    entries: cleaned.slice(0, LEADERBOARD_DEFAULT_LIMIT),
+    entry: existingBest,
   };
 }
