@@ -1,0 +1,19 @@
+{
+  "name": "ทายเพลง 0.5 วิ — GuessSong 0.5s",
+  "short_name": "ทายเพลง 0.5 วิ",
+  "description": "เกมทายเพลงจากเสียง 0.5 วินาที สไตล์ Retro Neo-Brutalist รองรับค้นหาศิลปินออนไลน์และไฟล์เพลงในเครื่อง",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FFF8E7",
+  "theme_color": "#FFF8E7",
+  "orientation": "portrait-primary",
+  "lang": "th",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

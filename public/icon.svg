@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="GuessSong 0.5s Icon">
+  <rect width="512" height="512" rx="96" fill="#FFF8E7" />
+  <rect x="20" y="20" width="472" height="472" rx="80" fill="#FFF8E7" stroke="#18181B" stroke-width="20" />
+  <!-- 7-color retro stripe bar -->
+  <g clip-path="url(#stripeClip)">
+    <rect x="20" y="76" width="68" height="36" fill="#E53935" />
+    <rect x="88" y="76" width="68" height="36" fill="#FB8C00" />
+    <rect x="156" y="76" width="68" height="36" fill="#FFD43B" />
+    <rect x="224" y="76" width="68" height="36" fill="#43A047" />
+    <rect x="292" y="76" width="68" height="36" fill="#1E88E5" />
+    <rect x="360" y="76" width="68" height="36" fill="#5E35B1" />
+    <rect x="428" y="76" width="64" height="36" fill="#EC407A" />
+  </g>
+  <line x1="20" y1="76" x2="492" y2="76" stroke="#18181B" stroke-width="10" />
+  <line x1="20" y1="112" x2="492" y2="112" stroke="#18181B" stroke-width="10" />
+  <!-- Hard offset shadow -->
+  <circle cx="268" cy="296" r="132" fill="#18181B" />
+  <!-- Main red badge -->
+  <circle cx="256" cy="284" r="132" fill="#E53935" stroke="#18181B" stroke-width="16" />
+  <circle cx="256" cy="284" r="106" fill="none" stroke="#FFF8E7" stroke-width="6" stroke-dasharray="14 10" opacity="0.55" />
+  <!-- Play triangle accent -->
+  <polygon points="236,192 288,220 236,248" fill="#FFD43B" stroke="#18181B" stroke-width="10" stroke-linejoin="round" />
+  <!-- 0.5s label -->
+  <text x="256" y="346" text-anchor="middle" font-family="Arial Black, Helvetica, sans-serif" font-weight="900" font-size="88" fill="#FFF8E7" stroke="#18181B" stroke-width="5" paint-order="stroke fill">0.5s</text>
+  <defs>
+    <clipPath id="stripeClip">
+      <rect x="30" y="76" width="452" height="36" />
+    </clipPath>
+  </defs>
+</svg>

@@ -1,0 +1,165 @@
+@import "tailwindcss";
+
+:root {
+  --bg-cream: #FFF8E7;
+  --ink: #18181B;
+  --accent-red: #E53935;
+  --accent-yellow: #FFD43B;
+  --accent-amber: #FB8C00;
+  --accent-green: #22C55E;
+  --paper-white: #FFFFFF;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--bg-cream);
+    color: var(--ink);
+    font-family: 'IBM Plex Sans Thai', 'Noto Sans Thai', system-ui, -apple-system, sans-serif;
+    overflow-x: hidden;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  h1,
+  h2,
+  h3,
+  .font-display {
+    font-family: 'Kanit', 'IBM Plex Sans Thai', 'Noto Sans Thai', system-ui, sans-serif;
+  }
+}
+
+.nb-bg-dots {
+  background-color: var(--bg-cream);
+  background-image: radial-gradient(rgba(24, 24, 27, 0.12) 1.25px, transparent 1.25px);
+  background-size: 20px 20px;
+}
+
+.nb-card {
+  background-color: var(--paper-white);
+  border: 2.5px solid var(--ink);
+  border-radius: 14px;
+  box-shadow: 4px 4px 0 var(--ink);
+}
+
+.nb-card-cream {
+  background-color: var(--bg-cream);
+  border: 2.5px solid var(--ink);
+  border-radius: 14px;
+  box-shadow: 4px 4px 0 var(--ink);
+}
+
+.nb-btn {
+  border: 2.5px solid var(--ink);
+  border-radius: 14px;
+  box-shadow: 4px 4px 0 var(--ink);
+  transition: transform 90ms ease, box-shadow 90ms ease, background-color 120ms ease;
+  cursor: pointer;
+}
+
+.nb-btn:hover:not(:disabled) {
+  transform: translate(-1px, -1px);
+  box-shadow: 5px 5px 0 var(--ink);
+}
+
+.nb-btn:active:not(:disabled) {
+  transform: translate(3px, 3px);
+  box-shadow: 1px 1px 0 var(--ink);
+}
+
+.nb-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.nb-input {
+  background-color: #FFFFFF;
+  border: 2.5px solid var(--ink);
+  border-radius: 14px;
+  box-shadow: 3px 3px 0 var(--ink);
+  outline: none;
+  transition: box-shadow 120ms ease, background-color 120ms ease;
+}
+
+.nb-input:focus {
+  background-color: #FFFDF5;
+  box-shadow: 4px 4px 0 var(--ink);
+}
+
+.nb-chip {
+  border: 2px solid var(--ink);
+  border-radius: 9999px;
+  box-shadow: 2px 2px 0 var(--ink);
+  transition: transform 90ms ease, box-shadow 90ms ease, background-color 120ms ease;
+  cursor: pointer;
+}
+
+.nb-chip:hover:not(:disabled) {
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0 var(--ink);
+}
+
+.nb-chip:active:not(:disabled) {
+  transform: translate(1px, 1px);
+  box-shadow: 1px 1px 0 var(--ink);
+}
+
+@keyframes nb-pulse-ring {
+  0% {
+    transform: scale(1);
+    opacity: 0.7;
+  }
+  100% {
+    transform: scale(1.38);
+    opacity: 0;
+  }
+}
+
+.nb-pulse-ring {
+  animation: nb-pulse-ring 1s cubic-bezier(0.2, 0.7, 0.3, 1) infinite;
+}
+
+@keyframes nb-shake {
+  0%, 100% {
+    transform: translateX(0);
+  }
+  18% {
+    transform: translateX(-8px);
+  }
+  36% {
+    transform: translateX(8px);
+  }
+  54% {
+    transform: translateX(-6px);
+  }
+  72% {
+    transform: translateX(6px);
+  }
+  88% {
+    transform: translateX(-3px);
+  }
+}
+
+.nb-shake {
+  animation: nb-shake 380ms ease-in-out;
+}
+
+@keyframes nb-float {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+.nb-float {
+  animation: nb-float 4.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nb-pulse-ring,
+  .nb-shake,
+  .nb-float {
+    animation: none;
+  }
+}
