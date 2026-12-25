@@ -4,10 +4,12 @@ import { SlicePlayer } from './audio/slicePlayer';
 import { GameplayScreen } from './components/GameplayScreen';
 import { HeaderBar } from './components/HeaderBar';
 import { HomeScreen } from './components/HomeScreen';
+import { LeaderboardModal } from './components/LeaderboardModal';
 import { RevealScreen } from './components/RevealScreen';
 import { SummaryScreen } from './components/SummaryScreen';
 import { DEFAULT_ARTIST, MAX_MIX_ARTISTS } from './constants/gameConfig';
 import { fetchMultipleArtistTracks } from './services/itunesApi';
+import { buildArtistKey, fetchLeaderboard } from './services/leaderboardService';
 import {
   loadHighScores,
   makeHighScoreKey,
@@ -19,6 +21,7 @@ import type {
   GameRound,
   HighScoreEntry,
   HighScoreSaveResult,
+  LeaderboardEntry,
   MixPack,
   RoundCount,
   RoundResult,
@@ -73,6 +76,19 @@ export function App() {
   );
   const [lastSaveResult, setLastSaveResult] = useState<HighScoreSaveResult | null>(null);
   const [isMuted, setIsMuted] = useState<boolean>(() => sfx.isMuted());
+
+  const [isLeaderboardOpen, setIsLeaderboardOpen] = useState<boolean>(false);
+  const [lbFilter, setLbFilter] = useState<{
+    artistKey: string;
+    difficulty: Difficulty;
+    roundCount: RoundCount;
+    highlightEntryId: string | null;
+  } | null>(null);
+  const [leaderboardRefreshNonce, setLeaderboardRefreshNonce] = useState<number>(0);
+  const [homeChampion, setHomeChampion] = useState<{
+    entry: LeaderboardEntry;
+    difficulty: Difficulty;
+  } | null>(null);
 
   const playerRef = useRef<SlicePlayer | null>(null);
   if (!playerRef.current) {
@@ -250,7 +266,58 @@ export function App() {
   const activeTracks = sourceMode === 'online' ? onlineTracks : localTracks;
   const activeArtistLabel =
     sourceMode === 'online' ? formatArtistsLabel(selectedArtists) : 'ไฟล์เพลงในเครื่อง';
+  const activeArtistKey = buildArtistKey(selectedArtists);
   const isMixMode = sourceMode === 'online' && selectedArtists.length > 1;
+
+  // Load #1 champion pill for the currently active artist/mix + difficulty + round count
+  useEffect(() => {
+    if (screen !== 'home' || sourceMode !== 'online' || !activeArtistKey) {
+      setHomeChampion(null);
+      return;
+    }
+    let cancelled = false;
+    void fetchLeaderboard({
+      artistKey: activeArtistKey,
+      diff: difficulty,
+      rounds: roundCount,
+      limit: 1,
+    }).then((res) => {
+      if (cancelled) return;
+      const top = res.entries[0];
+      setHomeChampion(top ? { entry: top, difficulty } : null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [screen, sourceMode, activeArtistKey, difficulty, roundCount, leaderboardRefreshNonce]);
+
+  const handleOpenLeaderboard = useCallback(
+    (opts?: {
+      artistKey: string;
+      difficulty: Difficulty;
+      roundCount: RoundCount;
+      highlightEntryId?: string | null;
+    }) => {
+      sfx.playClick();
+      if (opts) {
+        setLbFilter({
+          artistKey: opts.artistKey,
+          difficulty: opts.difficulty,
+          roundCount: opts.roundCount,
+          highlightEntryId: opts.highlightEntryId ?? null,
+        });
+      } else {
+        setLbFilter({
+          artistKey: activeArtistKey,
+          difficulty,
+          roundCount,
+          highlightEntryId: null,
+        });
+      }
+      setIsLeaderboardOpen(true);
+    },
+    [activeArtistKey, difficulty, roundCount],
+  );
 
   const getBestScoreFor = useCallback(
     (artist: string, diff: Difficulty): HighScoreEntry | null => {
@@ -373,6 +440,7 @@ export function App() {
         onToggleMute={handleToggleMute}
         showHomeButton={screen !== 'home'}
         onGoHome={handleGoHome}
+        onOpenLeaderboard={() => handleOpenLeaderboard()}
       />
 
       <div className="flex-1 w-full">
@@ -409,6 +477,8 @@ export function App() {
             incomingChallenge={incomingChallenge}
             onAcceptChallenge={handleAcceptChallenge}
             onDismissChallenge={handleDismissChallenge}
+            homeChampion={homeChampion}
+            onOpenLeaderboard={() => handleOpenLeaderboard()}
           />
         )}
 
@@ -440,6 +510,7 @@ export function App() {
         {screen === 'summary' && (
           <SummaryScreen
             artistLabel={activeArtistLabel}
+            artistKey={activeArtistKey}
             selectedArtists={selectedArtists}
             sourceMode={sourceMode}
             isMixMode={isMixMode}
@@ -453,9 +524,23 @@ export function App() {
               startGameInternal(difficulty, roundCount, currentSeed, activeTargetScore)
             }
             onChangeArtist={handleGoHome}
+            onScoreSubmitted={() => setLeaderboardRefreshNonce((n) => n + 1)}
+            onOpenLeaderboard={(opts) => handleOpenLeaderboard(opts)}
           />
         )}
       </div>
+
+      {isLeaderboardOpen && (
+        <LeaderboardModal
+          isOpen={isLeaderboardOpen}
+          onClose={() => setIsLeaderboardOpen(false)}
+          initialArtistKey={lbFilter?.artistKey ?? activeArtistKey}
+          initialDifficulty={lbFilter?.difficulty ?? difficulty}
+          initialRoundCount={lbFilter?.roundCount ?? roundCount}
+          highlightEntryId={lbFilter?.highlightEntryId ?? null}
+          refreshNonce={leaderboardRefreshNonce}
+        />
+      )}
 
       <footer className="w-full max-w-3xl mx-auto px-4 pb-6 pt-2 text-center text-xs font-medium text-[#71717A]">
         ทายเพลง 0.5 วิ (GuessSong 0.5s) • ข้อมูลตัวอย่างเพลง 30 วินาทีจาก Apple iTunes Search API

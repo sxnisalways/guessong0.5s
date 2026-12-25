@@ -73,6 +73,12 @@ export const RETRO_STRIPE_COLORS: readonly string[] = [
 
 export const HIGH_SCORE_STORAGE_KEY = 'guesssong_05s_highscores_v1';
 export const SFX_MUTE_STORAGE_KEY = 'guesssong_05s_muted_v1';
+export const LEADERBOARD_API_URL = '/api/leaderboard';
+export const LEADERBOARD_STORAGE_KEY = 'guesssong_05s_leaderboard_v1';
+export const NICKNAME_STORAGE_KEY = 'guesssong_05s_nickname_v1';
+export const LEADERBOARD_MAX_STORED = 50;
+export const LEADERBOARD_DEFAULT_LIMIT = 10;
+export const LEADERBOARD_MAX_LIMIT = 20;
 
 export const DIFFICULTY_ORDER: readonly Difficulty[] = ['easy', 'medium', 'hard'];
 

@@ -29,6 +29,7 @@ import type {
   ChallengeParams,
   Difficulty,
   HighScoreEntry,
+  LeaderboardEntry,
   MixPack,
   RoundCount,
   SourceMode,
@@ -65,6 +66,8 @@ interface HomeScreenProps {
   incomingChallenge: ChallengeParams | null;
   onAcceptChallenge: () => void;
   onDismissChallenge: () => void;
+  homeChampion?: { entry: LeaderboardEntry; difficulty: Difficulty } | null;
+  onOpenLeaderboard?: () => void;
 }
 
 export function HomeScreen({
@@ -93,6 +96,8 @@ export function HomeScreen({
   incomingChallenge,
   onAcceptChallenge,
   onDismissChallenge,
+  homeChampion = null,
+  onOpenLeaderboard,
 }: HomeScreenProps) {
   const [localError, setLocalError] = useState<string | null>(null);
 
@@ -567,6 +572,21 @@ export function HomeScreen({
               );
             })}
           </div>
+
+          {sourceMode === 'online' && homeChampion && (
+            <button
+              type="button"
+              onClick={() => onOpenLeaderboard?.()}
+              data-testid="home-champion-pill"
+              className="nb-btn bg-[#FFF8E7] text-[#18181B] min-h-[44px] w-full px-4 py-2 text-sm font-bold flex items-center justify-center gap-1.5 mt-1"
+            >
+              <span aria-hidden="true">👑</span>
+              <span className="truncate">
+                #1 {homeChampion.entry.nickname} · {homeChampion.entry.score}/
+                {homeChampion.entry.maxScore}
+              </span>
+            </button>
+          )}
         </div>
       </section>
     </main>

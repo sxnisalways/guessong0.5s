@@ -3,6 +3,7 @@ import {
   Check,
   Copy,
   Link2,
+  Loader2,
   RotateCcw,
   Sparkles,
   Swords,
@@ -11,9 +12,14 @@ import {
 } from 'lucide-react';
 import { sfx } from '../audio/sfx';
 import { DIFFICULTY_META, MAX_POINTS_PER_ROUND } from '../constants/gameConfig';
+import {
+  getSavedNickname,
+  submitLeaderboardScore,
+} from '../services/leaderboardService';
 import type {
   Difficulty,
   HighScoreSaveResult,
+  LeaderboardSubmitResult,
   RoundCount,
   RoundResult,
   SourceMode,
@@ -24,6 +30,7 @@ import { RetroStripeBar } from './RetroStripeBar';
 
 interface SummaryScreenProps {
   artistLabel: string;
+  artistKey: string;
   selectedArtists: readonly string[];
   sourceMode: SourceMode;
   isMixMode: boolean;
@@ -35,6 +42,13 @@ interface SummaryScreenProps {
   highScoreResult: HighScoreSaveResult | null;
   onReplay: () => void;
   onChangeArtist: () => void;
+  onScoreSubmitted?: (result: LeaderboardSubmitResult) => void;
+  onOpenLeaderboard?: (opts?: {
+    artistKey: string;
+    difficulty: Difficulty;
+    roundCount: RoundCount;
+    highlightEntryId?: string | null;
+  }) => void;
 }
 
 async function copyTextWithFallback(text: string): Promise<boolean> {
@@ -65,6 +79,7 @@ async function copyTextWithFallback(text: string): Promise<boolean> {
 
 export function SummaryScreen({
   artistLabel,
+  artistKey,
   selectedArtists,
   sourceMode,
   isMixMode,
@@ -76,11 +91,17 @@ export function SummaryScreen({
   highScoreResult,
   onReplay,
   onChangeArtist,
+  onScoreSubmitted,
+  onOpenLeaderboard,
 }: SummaryScreenProps) {
   const [copied, setCopied] = useState<boolean>(false);
   const [copyFailed, setCopyFailed] = useState<boolean>(false);
   const [challengeCopied, setChallengeCopied] = useState<boolean>(false);
   const [challengeCopyFailed, setChallengeCopyFailed] = useState<boolean>(false);
+  const [nickname, setNickname] = useState<string>(() => getSavedNickname());
+  const [isSubmittingScore, setIsSubmittingScore] = useState<boolean>(false);
+  const [submittedResult, setSubmittedResult] = useState<LeaderboardSubmitResult | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   const totalScore = useMemo(
     () => results.reduce((sum, r) => sum + r.score, 0),
@@ -92,6 +113,44 @@ export function SummaryScreen({
     () => results.filter((r) => !r.skipped).length,
     [results],
   );
+
+  const avgSec = useMemo<number | null>(() => {
+    const correct = results.filter((r) => !r.skipped);
+    if (correct.length === 0) return null;
+    const avg = correct.reduce((sum, r) => sum + r.usedSec, 0) / correct.length;
+    const clamped = Math.max(0.5, Math.min(10.0, avg));
+    return Math.round(clamped * 100) / 100;
+  }, [results]);
+
+  const handleSubmitLeaderboard = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (submittedResult || isSubmittingScore) return;
+    const trimmed = nickname.trim();
+    if (!trimmed) {
+      setSubmitError('กรุณาใส่ชื่อเล่นก่อนบันทึกครับ');
+      return;
+    }
+    sfx.playClick();
+    setIsSubmittingScore(true);
+    setSubmitError(null);
+    try {
+      const res = await submitLeaderboardScore({
+        nickname: trimmed,
+        artistKey,
+        diff: difficulty,
+        rounds: roundCountSetting,
+        score: totalScore,
+        totalRounds: roundCount,
+        avgSec,
+      });
+      setSubmittedResult(res);
+      onScoreSubmitted?.(res);
+    } catch {
+      setSubmitError('บันทึกคะแนนไม่สำเร็จ กรุณาลองใหม่');
+    } finally {
+      setIsSubmittingScore(false);
+    }
+  };
 
   const rank = useMemo(
     () => getRankForScore(totalScore, roundCount),
@@ -263,6 +322,89 @@ export function SummaryScreen({
           </div>
         )}
       </section>
+
+      {/* Leaderboard submission box (online mode only) */}
+      {sourceMode === 'online' && (
+        <section
+          data-testid="lb-submit-box"
+          className="nb-card bg-[#FFF8E7] p-4 sm:p-5 flex flex-col gap-3"
+        >
+          {submittedResult ? (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div
+                data-testid="lb-submitted-pill"
+                className="inline-flex items-center gap-2 rounded-full bg-[#DCFCE7] border-2 border-[#18181B] px-4 py-2 text-sm font-display font-extrabold text-[#14532D]"
+              >
+                <Check className="w-4 h-4 shrink-0" />
+                <span>
+                  {submittedResult.rank !== null
+                    ? `บันทึกขึ้นอันดับ #${submittedResult.rank} แล้ว!`
+                    : 'บันทึกคะแนนขึ้นบอร์ดแล้ว!'}
+                </span>
+              </div>
+              <button
+                type="button"
+                data-testid="lb-view-after-submit-btn"
+                onClick={() => {
+                  sfx.playClick();
+                  onOpenLeaderboard?.({
+                    artistKey,
+                    difficulty,
+                    roundCount: roundCountSetting,
+                    highlightEntryId: submittedResult.entry?.id ?? null,
+                  });
+                }}
+                className="nb-btn bg-[#FFD43B] text-[#18181B] min-h-[44px] px-4 font-display font-bold text-sm flex items-center justify-center gap-1.5 shrink-0"
+              >
+                <Trophy className="w-4 h-4 shrink-0" />
+                <span>ดูอันดับ</span>
+              </button>
+            </div>
+          ) : (
+            <form onSubmit={(e) => void handleSubmitLeaderboard(e)} className="flex flex-col gap-2.5">
+              <label
+                htmlFor="lb-nickname-input"
+                className="font-display font-bold text-sm text-[#18181B]"
+              >
+                ใส่ชื่อเล่นของคุณ:
+              </label>
+              <div className="flex flex-col sm:flex-row gap-2.5">
+                <input
+                  id="lb-nickname-input"
+                  data-testid="lb-nickname-input"
+                  type="text"
+                  maxLength={20}
+                  value={nickname}
+                  onChange={(e) => {
+                    setNickname(e.target.value);
+                    if (submitError) setSubmitError(null);
+                  }}
+                  placeholder="เช่น นนท์, ต้า..."
+                  className="nb-input flex-1 min-h-[44px] px-3.5 text-base font-semibold"
+                />
+                <button
+                  type="submit"
+                  disabled={isSubmittingScore || !nickname.trim()}
+                  data-testid="lb-submit-btn"
+                  className="nb-btn bg-[#FFD43B] text-[#18181B] min-h-[48px] px-5 font-display font-extrabold text-base flex items-center justify-center gap-2 shrink-0"
+                >
+                  {isSubmittingScore ? (
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                  ) : (
+                    <Trophy className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>บันทึกขึ้นบอร์ด 🏆</span>
+                </button>
+              </div>
+              {submitError && (
+                <p className="text-xs font-bold text-[#B91C1C]" role="alert">
+                  {submitError}
+                </p>
+              )}
+            </form>
+          )}
+        </section>
+      )}
 
       {/* Song-by-song breakdown table */}
       <section className="nb-card p-4 sm:p-5 flex flex-col gap-3">

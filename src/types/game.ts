@@ -96,3 +96,37 @@ export interface ChallengeParams {
   seed: number;
   targetScore: number | null;
 }
+
+export type LeaderboardMode = 'online' | 'local';
+
+export interface LeaderboardEntry {
+  id: string;
+  nickname: string;
+  score: number;
+  maxScore: number;
+  avgSec: number | null;
+  totalRounds: number;
+  createdAt: string;
+}
+
+export interface LeaderboardResponse {
+  mode: LeaderboardMode;
+  entries: LeaderboardEntry[];
+}
+
+export interface LeaderboardSubmitPayload {
+  nickname: string;
+  artistKey: string;
+  diff: Difficulty;
+  rounds: RoundCount;
+  score: number;
+  totalRounds: number;
+  avgSec: number | null;
+}
+
+export interface LeaderboardSubmitResult {
+  mode: LeaderboardMode;
+  rank: number | null;
+  entries: LeaderboardEntry[];
+  entry?: LeaderboardEntry;
+}
